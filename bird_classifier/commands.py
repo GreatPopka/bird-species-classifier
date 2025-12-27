@@ -1,8 +1,9 @@
 from __future__ import annotations
+
 import os
 import subprocess
 from dataclasses import dataclass
-from typing import Any
+
 import mlflow
 import pytorch_lightning as pl
 import torch
@@ -10,6 +11,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from hydra import main as hydra_main
 from omegaconf import DictConfig
+from pytorch_lightning.callbacks import ModelCheckpoint
 
 
 @dataclass
@@ -109,19 +111,6 @@ def _build_data(cfg: DictConfig) -> pl.LightningDataModule:
     )
 
 
-def _maybe_log_mlflow(cfg: DictConfig, params: dict[str, Any]) -> None:
-    if not bool(cfg.train.use_mlflow):
-        return
-    mlflow_cfg = MlflowConfig(
-        tracking_uri=str(cfg.logging.mlflow.tracking_uri),
-        experiment=str(cfg.logging.mlflow.experiment),
-    )
-    mlflow.set_tracking_uri(mlflow_cfg.tracking_uri)
-    mlflow.set_experiment(mlflow_cfg.experiment)
-    os.environ["MLFLOW_TRACKING_URI"] = mlflow_cfg.tracking_uri
-    mlflow.log_params(params)
-
-
 @hydra_main(version_base=None, config_path="../configs", config_name="config")
 def train(cfg: DictConfig) -> None:
     pl.seed_everything(int(cfg.train.seed), workers=True)
@@ -129,12 +118,25 @@ def train(cfg: DictConfig) -> None:
     model = _build_model(cfg)
     data = _build_data(cfg)
 
+    callbacks = []
+    if bool(cfg.train.enable_checkpointing):
+        callbacks.append(
+            ModelCheckpoint(
+                dirpath=str(cfg.train.checkpoint_dir),
+                monitor=str(cfg.train.checkpoint_monitor),
+                mode=str(cfg.train.checkpoint_mode),
+                save_top_k=int(cfg.train.save_top_k),
+                save_last=bool(cfg.train.save_last),
+            )
+        )
+
     trainer = pl.Trainer(
         max_epochs=int(cfg.train.max_epochs),
         fast_dev_run=bool(cfg.train.fast_dev_run),
         log_every_n_steps=1,
-        enable_checkpointing=False,
+        enable_checkpointing=bool(cfg.train.enable_checkpointing),
         enable_progress_bar=True,
+        callbacks=callbacks,
     )
 
     params = {
