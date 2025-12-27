@@ -1,31 +1,37 @@
-[project]
+[tool.poetry]
 name = "bird-species-classifier"
 version = "0.1.0"
 description = "Bird species classification with PyTorch Lightning"
-authors = [
-    {name = "Aleksei Ursulyan"}
-]
+authors = ["Aleksei Ursulyan"]
 readme = "README.md"
-requires-python = ">=3.11,<3.15"
-dependencies = [
-    "torch (>=2.9.1,<3.0.0)",
-    "torchvision (>=0.24.1,<0.25.0)",
-    "pytorch-lightning (>=2.6.0,<3.0.0)",
-    "hydra-core (>=1.3.2,<2.0.0)",
-    "omegaconf (>=2.3.0,<3.0.0)",
-    "torchmetrics (>=1.8.2,<2.0.0)",
-    "pillow (>=12.0.0,<13.0.0)",
-    "mlflow (>=3.8.1,<4.0.0)"
-]
+packages = [{ include = "bird_classifier" }]
 
+[tool.poetry.dependencies]
+python = ">=3.11,<3.15"
+torch = "^2.9.1"
+torchvision = "^0.24.1"
+pytorch-lightning = "^2.6.0"
+hydra-core = "^1.3.2"
+omegaconf = "^2.3.0"
+torchmetrics = "^1.8.2"
+pillow = "^12.0.0"
+mlflow = "^3.8.1"
+
+[tool.poetry.group.dev.dependencies]
+pre-commit = "^4.5.1"
+ruff = "^0.14.10"
+dvc = "^3.65.0"
+
+[tool.poetry.scripts]
+bird-classifier = "bird_classifier.commands:main"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
-[dependency-groups]
-dev = [
-    "pre-commit (>=4.5.1,<5.0.0)",
-    "ruff (>=0.14.10,<0.15.0)",
-    "dvc (>=3.65.0,<4.0.0)"
-]
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

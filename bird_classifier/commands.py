@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 import mlflow
 import pytorch_lightning as pl
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from hydra import main as hydra_main
-from omegaconf import DictConfig
+from hydra import compose, initialize_config_dir
+from hydra.core.global_hydra import GlobalHydra
+from omegaconf import DictConfig, OmegaConf
 from pytorch_lightning.callbacks import ModelCheckpoint
+
 from bird_classifier.data.cub import CubDataConfig, CubDataModule
 from bird_classifier.models.resnet50 import LitResNet50, ResNet50Config
 
@@ -24,9 +28,7 @@ class MlflowConfig:
 
 def _git_commit() -> str:
     try:
-        out = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
-        )
+        out = subprocess.check_output(["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL)
         return out.decode("utf-8").strip()
     except Exception:
         return "unknown"
@@ -141,7 +143,18 @@ def _build_data(cfg: DictConfig) -> pl.LightningDataModule:
     raise ValueError(f"Unknown data: {data_name}")
 
 
-@hydra_main(version_base=None, config_path="../configs", config_name="config")
+def _resolve_config_dir() -> str:
+    candidates = [
+        Path.cwd() / "configs",
+        Path(__file__).resolve().parents[1] / "configs",
+        Path(__file__).resolve().parents[2] / "configs",
+    ]
+    for path in candidates:
+        if path.is_dir():
+            return str(path)
+    raise FileNotFoundError("configs directory not found")
+
+
 def train(cfg: DictConfig) -> None:
     pl.seed_everything(int(cfg.train.seed), workers=True)
 
@@ -197,5 +210,31 @@ def train(cfg: DictConfig) -> None:
         trainer.fit(model, datamodule=data)
 
 
+def main() -> None:
+    args = sys.argv[1:]
+    print_cfg = None
+
+    if "--cfg" in args:
+        idx = args.index("--cfg")
+        if idx + 1 < len(args):
+            print_cfg = args[idx + 1]
+            del args[idx : idx + 2]
+        else:
+            del args[idx : idx + 1]
+            print_cfg = "job"
+
+    config_dir = _resolve_config_dir()
+    GlobalHydra.instance().clear()
+
+    with initialize_config_dir(version_base=None, config_dir=config_dir):
+        cfg = compose(config_name="config", overrides=args)
+
+    if print_cfg is not None:
+        print(OmegaConf.to_yaml(cfg))
+        return
+
+    train(cfg)
+
+
 if __name__ == "__main__":
-    train()
+    main()

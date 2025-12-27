@@ -129,9 +129,7 @@ class CubDataModule(LightningDataModule):
         missing = [p for p in required if not p.exists()]
         if missing:
             missing_str = ", ".join(str(p) for p in missing)
-            raise FileNotFoundError(
-                f"CUB dataset not found or incomplete: {missing_str}"
-            )
+            raise FileNotFoundError(f"CUB dataset not found or incomplete: {missing_str}")
 
     def setup(self, stage: str | None = None) -> None:
         split_txt = self.root_dir / "train_test_split.txt"
