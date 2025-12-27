@@ -12,6 +12,8 @@ import torch.nn.functional as F
 from hydra import main as hydra_main
 from omegaconf import DictConfig
 from pytorch_lightning.callbacks import ModelCheckpoint
+from bird_classifier.data.cub import CubDataConfig, CubDataModule
+from bird_classifier.models.resnet50 import LitResNet50, ResNet50Config
 
 
 @dataclass
@@ -91,24 +93,52 @@ class ToyDataModule(pl.LightningDataModule):
 
 def _build_model(cfg: DictConfig) -> pl.LightningModule:
     model_name = str(cfg.model.name)
-    if model_name != "toy":
-        raise ValueError(f"Unknown model: {model_name}")
-    return LitToyClassifier(
-        num_classes=int(cfg.train.num_classes),
-        lr=float(cfg.train.lr),
-        image_size=int(cfg.train.image_size),
-    )
+
+    if model_name == "toy":
+        return LitToyClassifier(
+            num_classes=int(cfg.train.num_classes),
+            lr=float(cfg.train.lr),
+            image_size=int(cfg.train.image_size),
+        )
+
+    if model_name == "resnet50":
+        resnet_cfg = ResNet50Config(
+            pretrained=bool(cfg.model.pretrained),
+            freeze_backbone_epochs=int(cfg.model.freeze_backbone_epochs),
+        )
+        return LitResNet50(
+            num_classes=int(cfg.train.num_classes),
+            lr=float(cfg.train.lr),
+            cfg=resnet_cfg,
+        )
+
+    raise ValueError(f"Unknown model: {model_name}")
 
 
 def _build_data(cfg: DictConfig) -> pl.LightningDataModule:
     data_name = str(cfg.data.name)
-    if data_name != "toy":
-        raise ValueError(f"Unknown data: {data_name}")
-    return ToyDataModule(
-        batch_size=int(cfg.train.batch_size),
-        num_classes=int(cfg.train.num_classes),
-        image_size=int(cfg.train.image_size),
-    )
+
+    if data_name == "toy":
+        return ToyDataModule(
+            batch_size=int(cfg.train.batch_size),
+            num_classes=int(cfg.train.num_classes),
+            image_size=int(cfg.train.image_size),
+        )
+
+    if data_name == "cub":
+        cub_cfg = CubDataConfig(
+            root_dir=str(cfg.data.root_dir),
+            val_ratio=float(getattr(cfg.data, "val_ratio", 0.1)),
+            seed=int(cfg.train.seed),
+            num_workers=int(cfg.data.num_workers),
+        )
+        return CubDataModule(
+            cfg=cub_cfg,
+            batch_size=int(cfg.train.batch_size),
+            image_size=int(cfg.train.image_size),
+        )
+
+    raise ValueError(f"Unknown data: {data_name}")
 
 
 @hydra_main(version_base=None, config_path="../configs", config_name="config")

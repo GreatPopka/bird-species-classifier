@@ -9,4 +9,8 @@ venv/
 artifacts/
 outputs/
 mlruns/
-data/
+data/*
+!data/raw.dvc
+!data/**/*.dvc
+!.dvc/
+!.dvcignore
