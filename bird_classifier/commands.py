@@ -1,48 +1,40 @@
 from __future__ import annotations
-
 import os
 import subprocess
-from dataclasses import dataclass, field
-
+from dataclasses import dataclass
+from typing import Any
 import mlflow
 import pytorch_lightning as pl
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from hydra.core.config_store import ConfigStore
-from omegaconf import OmegaConf
+from hydra import main as hydra_main
+from omegaconf import DictConfig
 
 
 @dataclass
 class MlflowConfig:
-    tracking_uri: str = "http://127.0.0.1:8080"
-    experiment: str = "bird-species-classifier"
+    tracking_uri: str
+    experiment: str
 
 
-@dataclass
-class TrainConfig:
-    seed: int = 42
-    max_epochs: int = 1
-    batch_size: int = 64
-    lr: float = 1e-3
-    num_classes: int = 200
-    image_size: int = 224
-    fast_dev_run: bool = True
-    use_mlflow: bool = False
-    mlflow: MlflowConfig = field(default_factory=MlflowConfig)
-
-
-cs = ConfigStore.instance()
-cs.store(name="train_config", node=TrainConfig)
+def _git_commit() -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
+        )
+        return out.decode("utf-8").strip()
+    except Exception:
+        return "unknown"
 
 
 class LitToyClassifier(pl.LightningModule):
-    def __init__(self, num_classes: int, lr: float):
+    def __init__(self, num_classes: int, lr: float, image_size: int):
         super().__init__()
         self.save_hyperparameters()
         self.model = nn.Sequential(
             nn.Flatten(),
-            nn.Linear(3 * 224 * 224, 512),
+            nn.Linear(3 * image_size * image_size, 512),
             nn.ReLU(),
             nn.Linear(512, num_classes),
         )
@@ -65,7 +57,7 @@ class LitToyClassifier(pl.LightningModule):
         self.log("val_acc", acc, prog_bar=True)
 
     def configure_optimizers(self):
-        return torch.optim.AdamW(self.parameters(), lr=self.hparams.lr)
+        return torch.optim.AdamW(self.parameters(), lr=float(self.hparams.lr))
 
 
 class ToyDataModule(pl.LightningDataModule):
@@ -75,7 +67,7 @@ class ToyDataModule(pl.LightningDataModule):
         self.num_classes = num_classes
         self.image_size = image_size
 
-    def setup(self, stage=None):
+    def setup(self, stage: str | None = None):
         g = torch.Generator().manual_seed(123)
         n_train = 512
         n_val = 256
@@ -88,61 +80,86 @@ class ToyDataModule(pl.LightningDataModule):
 
     def train_dataloader(self):
         return torch.utils.data.DataLoader(
-            self.train_ds, batch_size=self.batch_size, shuffle=True
+            self.train_ds, batch_size=int(self.batch_size), shuffle=True
         )
 
     def val_dataloader(self):
-        return torch.utils.data.DataLoader(self.val_ds, batch_size=self.batch_size)
+        return torch.utils.data.DataLoader(self.val_ds, batch_size=int(self.batch_size))
 
 
-def _git_commit() -> str:
-    try:
-        out = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
-        )
-        return out.decode("utf-8").strip()
-    except Exception:
-        return "unknown"
-
-
-def train() -> None:
-    cfg = OmegaConf.structured(TrainConfig())
-    cfg = OmegaConf.to_object(cfg)
-
-    pl.seed_everything(cfg.seed, workers=True)
-
-    model = LitToyClassifier(num_classes=cfg.num_classes, lr=cfg.lr)
-    data = ToyDataModule(
-        batch_size=cfg.batch_size,
-        num_classes=cfg.num_classes,
-        image_size=cfg.image_size,
+def _build_model(cfg: DictConfig) -> pl.LightningModule:
+    model_name = str(cfg.model.name)
+    if model_name != "toy":
+        raise ValueError(f"Unknown model: {model_name}")
+    return LitToyClassifier(
+        num_classes=int(cfg.train.num_classes),
+        lr=float(cfg.train.lr),
+        image_size=int(cfg.train.image_size),
     )
 
+
+def _build_data(cfg: DictConfig) -> pl.LightningDataModule:
+    data_name = str(cfg.data.name)
+    if data_name != "toy":
+        raise ValueError(f"Unknown data: {data_name}")
+    return ToyDataModule(
+        batch_size=int(cfg.train.batch_size),
+        num_classes=int(cfg.train.num_classes),
+        image_size=int(cfg.train.image_size),
+    )
+
+
+def _maybe_log_mlflow(cfg: DictConfig, params: dict[str, Any]) -> None:
+    if not bool(cfg.train.use_mlflow):
+        return
+    mlflow_cfg = MlflowConfig(
+        tracking_uri=str(cfg.logging.mlflow.tracking_uri),
+        experiment=str(cfg.logging.mlflow.experiment),
+    )
+    mlflow.set_tracking_uri(mlflow_cfg.tracking_uri)
+    mlflow.set_experiment(mlflow_cfg.experiment)
+    os.environ["MLFLOW_TRACKING_URI"] = mlflow_cfg.tracking_uri
+    mlflow.log_params(params)
+
+
+@hydra_main(version_base=None, config_path="../configs", config_name="config")
+def train(cfg: DictConfig) -> None:
+    pl.seed_everything(int(cfg.train.seed), workers=True)
+
+    model = _build_model(cfg)
+    data = _build_data(cfg)
+
     trainer = pl.Trainer(
-        max_epochs=cfg.max_epochs,
-        fast_dev_run=cfg.fast_dev_run,
+        max_epochs=int(cfg.train.max_epochs),
+        fast_dev_run=bool(cfg.train.fast_dev_run),
         log_every_n_steps=1,
         enable_checkpointing=False,
         enable_progress_bar=True,
     )
 
-    if cfg.use_mlflow:
-        mlflow.set_tracking_uri(cfg.mlflow.tracking_uri)
-        mlflow.set_experiment(cfg.mlflow.experiment)
-        os.environ["MLFLOW_TRACKING_URI"] = cfg.mlflow.tracking_uri
+    params = {
+        "seed": int(cfg.train.seed),
+        "max_epochs": int(cfg.train.max_epochs),
+        "batch_size": int(cfg.train.batch_size),
+        "lr": float(cfg.train.lr),
+        "num_classes": int(cfg.train.num_classes),
+        "image_size": int(cfg.train.image_size),
+        "fast_dev_run": bool(cfg.train.fast_dev_run),
+        "model": str(cfg.model.name),
+        "data": str(cfg.data.name),
+        "git_commit": _git_commit(),
+    }
+
+    if bool(cfg.train.use_mlflow):
+        mlflow_cfg = MlflowConfig(
+            tracking_uri=str(cfg.logging.mlflow.tracking_uri),
+            experiment=str(cfg.logging.mlflow.experiment),
+        )
+        mlflow.set_tracking_uri(mlflow_cfg.tracking_uri)
+        mlflow.set_experiment(mlflow_cfg.experiment)
+        os.environ["MLFLOW_TRACKING_URI"] = mlflow_cfg.tracking_uri
         with mlflow.start_run():
-            mlflow.log_params(
-                {
-                    "seed": cfg.seed,
-                    "max_epochs": cfg.max_epochs,
-                    "batch_size": cfg.batch_size,
-                    "lr": cfg.lr,
-                    "num_classes": cfg.num_classes,
-                    "image_size": cfg.image_size,
-                    "fast_dev_run": cfg.fast_dev_run,
-                    "git_commit": _git_commit(),
-                }
-            )
+            mlflow.log_params(params)
             trainer.fit(model, datamodule=data)
     else:
         trainer.fit(model, datamodule=data)

@@ -1,0 +1,6 @@
+defaults:
+  - train: default
+  - model: toy
+  - data: toy
+  - logging: default
+  - _self_
